@@ -4,7 +4,9 @@ name: TeleChat APK Builder
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
 
 jobs:
   build:
@@ -14,13 +16,13 @@ jobs:
       - name: Download project
         uses: actions/checkout@v4
 
-      - name: Install Java
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Gradle
+      - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
@@ -29,10 +31,12 @@ jobs:
         shell: bash
         run: |
           set -e
+
           PROJECT_DIR=""
 
           PROJECT_DIR=$(find "$GITHUB_WORKSPACE" \
-            -type f \( -name settings.gradle.kts -o -name settings.gradle \) \
+            -type f \
+            \( -name settings.gradle.kts -o -name settings.gradle \) \
             -not -path '*/.git/*' \
             -print -quit | xargs -r dirname)
 
@@ -41,15 +45,20 @@ jobs:
 
             while IFS= read -r -d '' ZIP; do
               unzip -oq "$ZIP" -d "$RUNNER_TEMP/telechat-source"
-            done < <(find "$GITHUB_WORKSPACE" -type f -iname '*.zip' -print0)
+            done < <(
+              find "$GITHUB_WORKSPACE" \
+                -type f -iname '*.zip' \
+                -not -path '*/.git/*' -print0
+            )
 
             PROJECT_DIR=$(find "$RUNNER_TEMP/telechat-source" \
-              -type f \( -name settings.gradle.kts -o -name settings.gradle \) \
+              -type f \
+              \( -name settings.gradle.kts -o -name settings.gradle \) \
               -print -quit | xargs -r dirname)
           fi
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "Android Gradle project not found!"
+            echo "Android project not found!"
             find "$GITHUB_WORKSPACE" -maxdepth 4 -type f
             exit 1
           fi
@@ -57,17 +66,41 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project found: $PROJECT_DIR"
 
-      - name: Build APK
-        run: gradle -p "$PROJECT_DIR" assembleDebug
-
-      - name: Prepare APK
+      - name: Generate Debug Keystore
+        shell: bash
         run: |
+          set -e
+
+          keytool -genkeypair -v \
+            -keystore "$PROJECT_DIR/debug.keystore" \
+            -storetype JKS \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -noprompt
+
+      - name: Build TeleChat APK
+        run: |
+          gradle -p "$PROJECT_DIR" :app:assembleDebug
+
+      - name: Find APK
+        shell: bash
+        run: |
+          set -e
+
           mkdir -p "$RUNNER_TEMP/telechat-apk"
-          find "$PROJECT_DIR" -type f -path '*/build/outputs/apk/debug/*.apk' \
+
+          find "$PROJECT_DIR/app/build/outputs/apk/debug" \
+            -type f -name '*.apk' \
             -exec cp {} "$RUNNER_TEMP/telechat-apk/" \;
+
           test -n "$(ls -A "$RUNNER_TEMP/telechat-apk")"
 
-      - name: Upload APK
+      - name: Upload TeleChat APK
         uses: actions/upload-artifact@v4
         with:
           name: TeleChat-APK
